@@ -1,0 +1,39 @@
+# Наблюдателят на сметката в Hyperliquid (изходникът е в ema21-bot/watch/). Чете само публичния info API.
+# Тайните (TG_BOT_TOKEN, TG_CHAT_ID, PAPER_TOKEN) са в Settings → Secrets; другото е публично и е тук.
+# Автоматичният пуск на 5 мин. се включва при пускането на бота в тестовата мрежа (дотогава — само ръчно).
+name: watch
+on:
+  # schedule:
+  #   - cron: "*/5 * * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: write            # само за флага STOP в това хранилище
+concurrency:
+  group: watch
+  cancel-in-progress: false
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: state
+          key: watch-state-${{ github.run_id }}
+          restore-keys: watch-state-
+      - name: проверка
+        env:
+          NETWORK: testnet
+          ACCOUNT: "0x9C67125dB8c2Fbe5092F8189449CF338df620243"
+          OUR_AGENT: "0x86f7F37352A3009638aD0E61313558979Ba89BD9"
+          COINS: "ZEC,XRP,XLM,ARB,UNI,SUI,NEAR,BTC,ETH,SOL,BNB,DOGE,ADA,AVAX,LINK,DOT,LTC,BCH,TRX,APT,INJ,AAVE,HBAR,ICP,kPEPE,TIA,RENDER,ALGO,ENA,ONDO,TAO,WLD,JUP,DASH,STRK,ATOM,ETC,FIL,OP,kSHIB,WIF,SEI,CRV,LDO,POL,kBONK,GALA"
+          MAX_LEVERAGE: "1"
+          CLOID_PREFIX: "0xe21a"
+          PAPER_REPO: estefanov4705-glitch/ema21-paper
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          PAPER_TOKEN: ${{ secrets.PAPER_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STATE_FILE: state/watch.json
+        run: mkdir -p state && python3 watch.py 290
