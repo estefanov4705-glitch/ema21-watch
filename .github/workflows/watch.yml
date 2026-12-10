@@ -1,10 +1,10 @@
 # Наблюдателят на сметката в Hyperliquid (изходникът е в ema21-bot/watch/). Чете само публичния info API.
 # Тайните (TG_BOT_TOKEN, TG_CHAT_ID, PAPER_TOKEN) са в Settings → Secrets; другото е публично и е тук.
-# Автоматичният пуск на 5 мин. се включва при пускането на бота в тестовата мрежа (дотогава — само ръчно).
+# Пуска се на 5 мин. (от 10.12.2026, ботът в тестовата мрежа) и ръчно.
 name: watch
 on:
-  # schedule:
-  #   - cron: "*/5 * * * *"
+  schedule:
+    - cron: "*/5 * * * *"
   workflow_dispatch: {}
 permissions:
   contents: write            # само за флага STOP в това хранилище
