@@ -14,11 +14,12 @@ concurrency:
   cancel-in-progress: false
 jobs:
   watch:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest      # стандартната безплатна машина (раздел 5б, т. 2)
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      # готовите модули — заключени на точен commit (раздел 5б, т. 3)
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830      # v4.3.0
         with:
           path: state
           key: watch-state-${{ github.run_id }}

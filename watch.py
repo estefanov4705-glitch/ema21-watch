@@ -31,6 +31,9 @@ LOSS_STOP = 0.20             # „СТОП“
 DD10_ALERT = 0.20            # −20% за 10 дни от върха — само аларма
 MAX_OPEN_ORDERS = 60         # повече отворени поръчки → аларма (ботът няма чакащи лимити в борсата)
 LABEL = "[НАБЛЮДАТЕЛ]"
+# Кодовете за публичния дневник (HL_TASK2, раздел 5б, т. 4): „АЛАРМА <код>“ — без суми, адреси и текст.
+CODES = {"ledger": "пари", "in": "вноска", "lev": "ливъридж", "orders": "поръчки", "dd10": "спад10",
+         "alive-none": "жив", "down": "сървър", "api": "връзка"}
 WARN = "⚠️ "                 # съобщенията, които искат внимание; информационните са без знак
 
 
@@ -135,6 +138,7 @@ class Watch:
         self.hl, self.cfg, self.st = hl, cfg, state
         self.send, self.write_stop, self.read_alive, self.clock = send, write_stop, read_alive, clock
         self.acc = cfg["account"]
+        self.codes: list[str] = []   # алармите от текущата проверка — само кодовете, за публичния дневник
 
     # ------------------------------------------------------------ помощни
     def alarm(self, key: str, text: str) -> None:
@@ -142,6 +146,7 @@ class Watch:
         last = self.st.d.setdefault("told", {}).get(key, 0)
         if now - last >= REPEAT_SEC:
             self.st.d["told"][key] = now
+            self.codes.append(CODES.get(key.split(":")[0], key.split(":")[0]))
             self.send(f"{WARN}{LABEL} {text}")
 
     def summary(self, perp: dict, spot: dict, orders: list) -> str:
@@ -159,6 +164,7 @@ class Watch:
         fid = f"{int(self.clock())}"
         self.write_stop({"id": fid, "reason": reason, "t": int(self.clock()), "security": security})
         self.st.d.update(stop_reason=reason, stop_t=self.clock())
+        self.codes.append("СТОП-сигурност" if security else "СТОП-загуба")
         first = "ПЪРВО: отвори Hyperliquid с Ledger (запазената отметка) и премахни агента — до 10 минути. " \
             if security else ""
         self.send(f"{WARN}{LABEL} СТОП: {reason}. {first}Подписвачът спира новите покупки; позициите остават със "
@@ -255,6 +261,7 @@ class Watch:
         for a in LOSS_ALERTS:
             if loss >= a and a not in self.st.d["day_told"]:
                 self.st.d["day_told"].append(a)
+                self.codes.append("загуба")
                 self.send(f"{WARN}{LABEL} АЛАРМА: загуба {loss:.1%} за деня (праг {a:.0%}) — само аларма. "
                           f"{self.summary(perp, spot, orders)}")
         peak = self.peak10(eq)
@@ -363,15 +370,12 @@ def make_read_alive(repo: str, token: str):
 
 
 def make_send(token: str, chat: str):
-    def send(text: str) -> None:
-        send.n += 1
-        print(time.strftime("%H:%M:%S"), "АЛАРМА" if text.startswith(WARN) else "съобщение", flush=True)
+    def send(text: str) -> None:   # текстът — само в Telegram; в дневника пише main() (само „ОК“ / „АЛАРМА <код>“)
         if token and chat:
             try:
                 http_json(f"https://api.telegram.org/bot{token}/sendMessage", {"chat_id": chat, "text": text[:4000]})
             except urllib.error.URLError as e:
                 print("telegram: не се изпрати", flush=True)
-    send.n = 0
     return send
 
 
@@ -392,19 +396,19 @@ def main(argv: list[str]) -> int:
     end = time.time() + loop_sec
     fails = 0
     while True:
-        n0 = send.n
+        w.codes = []
         try:
             out = w.check()
-            if not out and send.n == n0:
-                print(time.strftime("%H:%M:%S"), "ОК", flush=True)
-            elif out:
-                print(time.strftime("%H:%M:%S"), "АЛАРМА", flush=True)
             fails = 0
+            if not out and not w.codes:
+                print(time.strftime("%H:%M:%S"), "ОК", flush=True)
         except (urllib.error.URLError, ValueError, KeyError, TimeoutError):
             fails += 1
             print(time.strftime("%H:%M:%S"), "няма връзка", flush=True)
             if fails >= 5:
-                w.alarm("api", f"АЛАРМА: Hyperliquid не отговаря на наблюдателя ({type(e).__name__})")
+                w.alarm("api", "АЛАРМА: Hyperliquid не отговаря на наблюдателя")
+        if w.codes:
+            print(time.strftime("%H:%M:%S"), "АЛАРМА", ",".join(dict.fromkeys(w.codes)), flush=True)
         state.save()
         if time.time() + 60 > end:
             break
