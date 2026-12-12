@@ -1,6 +1,6 @@
 # Наблюдателят на сметката в Hyperliquid (изходникът е в ema21-bot/watch/). Чете само публичния info API.
 # Тайните (TG_BOT_TOKEN, TG_CHAT_ID, PAPER_TOKEN) са в Settings → Secrets; другото е публично и е тук.
-# Пуска се на 5 мин. (от 10.12.2026, ботът в тестовата мрежа) и ръчно.
+# Верига от 12.12.2026: всеки пуск проверява всяка минута ~25 мин. и пуска следващия; графикът на 5 мин. е резерва.
 name: watch
 on:
   schedule:
@@ -8,13 +8,14 @@ on:
   workflow_dispatch: {}
 permissions:
   contents: write            # само за флага STOP в това хранилище
+  actions: write             # само за да пусне следващия пуск на същата задача (верига)
 concurrency:
   group: watch
   cancel-in-progress: false
 jobs:
   watch:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -36,4 +37,17 @@ jobs:
           PAPER_TOKEN: ${{ secrets.PAPER_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STATE_FILE: state/watch.json
-        run: mkdir -p state && python3 watch.py 290
+        run: mkdir -p state && python3 watch.py 1500
+      # Веригата: графикът на GitHub закъснява с часове (10–12.12.2026: 2 пуска за 37 ч.), затова всеки пуск
+      # пуска следващия; графикът остава резерва, ако веригата се скъса. Ако вече чака пуск — не пуска нов.
+      - name: следващият пуск
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          n=$(gh run list --workflow watch.yml --limit 20 --json status \
+                -q '[.[] | select(.status=="queued" or .status=="pending" or .status=="waiting" or .status=="requested")] | length' || echo 0)
+          if [ "${n:-0}" != "0" ]; then echo "вече чака пуск ($n)"; exit 0; fi
+          for i in 1 2 3; do gh workflow run watch.yml --ref main && exit 0; sleep 20; done
+          echo "не можах да пусна следващия пуск" && exit 1
