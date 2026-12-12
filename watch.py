@@ -157,7 +157,7 @@ class Watch:
         if self.st.d.get("stop_reason") == reason and self.clock() - self.st.d.get("stop_t", 0) < REPEAT_SEC:
             return
         fid = f"{int(self.clock())}"
-        self.write_stop({"id": fid, "reason": reason, "t": int(self.clock())})
+        self.write_stop({"id": fid, "reason": reason, "t": int(self.clock()), "security": security})
         self.st.d.update(stop_reason=reason, stop_t=self.clock())
         first = "ПЪРВО: отвори Hyperliquid с Ledger (запазената отметка) и премахни агента — до 10 минути. " \
             if security else ""
@@ -325,6 +325,12 @@ def gh_headers(token: str) -> dict:
             "X-GitHub-Api-Version": "2022-11-28"}
 
 
+def public_reason(d: dict) -> str:
+    """Причината във флага STOP (публичен файл): само видът; подробностите — в Telegram."""
+    kind = "пробив в сигурността" if d.get("security") else "загуба за деня ≥ 20%"
+    return f"{kind} (подробностите — в съобщението на наблюдателя)"
+
+
 def make_write_stop(repo: str, token: str):
     def write(d: dict) -> None:
         url = f"https://api.github.com/repos/{repo}/contents/STOP"
@@ -334,8 +340,9 @@ def make_write_stop(repo: str, token: str):
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 raise
-        body = {"message": f"СТОП: {d['reason'][:60]}",
-                "content": base64.b64encode(json.dumps(d, ensure_ascii=False).encode()).decode()}
+        pub = {"id": d["id"], "t": d["t"], "reason": public_reason(d)}   # хранилището е публично
+        body = {"message": "СТОП",
+                "content": base64.b64encode(json.dumps(pub, ensure_ascii=False).encode()).decode()}
         if sha:
             body["sha"] = sha
         http_json(url, body, gh_headers(token), method="PUT")
@@ -357,12 +364,14 @@ def make_read_alive(repo: str, token: str):
 
 def make_send(token: str, chat: str):
     def send(text: str) -> None:
-        print(text, flush=True)
+        send.n += 1
+        print(time.strftime("%H:%M:%S"), "АЛАРМА" if text.startswith(WARN) else "съобщение", flush=True)
         if token and chat:
             try:
                 http_json(f"https://api.telegram.org/bot{token}/sendMessage", {"chat_id": chat, "text": text[:4000]})
             except urllib.error.URLError as e:
-                print(f"telegram: {type(e).__name__}", flush=True)
+                print("telegram: не се изпрати", flush=True)
+    send.n = 0
     return send
 
 
@@ -375,19 +384,25 @@ def main(argv: list[str]) -> int:
         print("липсват ACCOUNT или COINS", flush=True)
         return 2
     state = State(env("STATE_FILE", "state/watch.json"))
-    w = Watch(Hl(env("NETWORK", "testnet")), cfg, state, make_send(env("TG_BOT_TOKEN"), env("TG_CHAT_ID")),
+    # Дневникът на пусканията е публичен: в него е само „ОК“ / „АЛАРМА“ — без суми, позиции и подробности.
+    send = make_send(env("TG_BOT_TOKEN"), env("TG_CHAT_ID"))
+    w = Watch(Hl(env("NETWORK", "testnet")), cfg, state, send,
               make_write_stop(env("GITHUB_REPOSITORY"), env("GITHUB_TOKEN")),
               make_read_alive(env("PAPER_REPO"), env("PAPER_TOKEN")))
     end = time.time() + loop_sec
     fails = 0
     while True:
+        n0 = send.n
         try:
             out = w.check()
-            print(time.strftime("%H:%M:%S"), "наред" if not out else out, flush=True)
+            if not out and send.n == n0:
+                print(time.strftime("%H:%M:%S"), "ОК", flush=True)
+            elif out:
+                print(time.strftime("%H:%M:%S"), "АЛАРМА", flush=True)
             fails = 0
-        except (urllib.error.URLError, ValueError, KeyError, TimeoutError) as e:
+        except (urllib.error.URLError, ValueError, KeyError, TimeoutError):
             fails += 1
-            print(f"грешка: {type(e).__name__} {e}", flush=True)
+            print(time.strftime("%H:%M:%S"), "няма връзка", flush=True)
             if fails >= 5:
                 w.alarm("api", f"АЛАРМА: Hyperliquid не отговаря на наблюдателя ({type(e).__name__})")
         state.save()
