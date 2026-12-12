@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import base64
+import calendar
 import json
 import os
 import sys
@@ -30,6 +31,22 @@ LOSS_STOP = 0.20             # „СТОП“
 DD10_ALERT = 0.20            # −20% за 10 дни от върха — само аларма
 MAX_OPEN_ORDERS = 60         # повече отворени поръчки → аларма (ботът няма чакащи лимити в борсата)
 LABEL = "[НАБЛЮДАТЕЛ]"
+WARN = "⚠️ "                 # съобщенията, които искат внимание; информационните са без знак
+
+
+def bg_time(ts: float) -> str:
+    """Час по българско време (EET/EEST: +3 ч. от последната неделя на март до последната неделя на октомври,
+    01:00 UTC; иначе +2 ч.) — без tzdata, само стандартната библиотека."""
+    t = time.gmtime(ts)
+
+    def last_sunday(month: int) -> float:
+        d = 31
+        while time.gmtime(calendar.timegm((t.tm_year, month, d, 1, 0, 0))).tm_wday != 6:
+            d -= 1
+        return calendar.timegm((t.tm_year, month, d, 1, 0, 0))
+
+    off = 3 if last_sunday(3) <= ts < last_sunday(10) else 2
+    return time.strftime("%d.%m, %H:%M", time.gmtime(ts + off * 3600))
 
 
 def env(name: str, default: str = "") -> str:
@@ -125,7 +142,7 @@ class Watch:
         last = self.st.d.setdefault("told", {}).get(key, 0)
         if now - last >= REPEAT_SEC:
             self.st.d["told"][key] = now
-            self.send(f"{LABEL} {text}")
+            self.send(f"{WARN}{LABEL} {text}")
 
     def summary(self, perp: dict, spot: dict, orders: list) -> str:
         eq = spot_usdc(spot) + float((perp.get("marginSummary") or {}).get("accountValue") or 0)
@@ -144,7 +161,7 @@ class Watch:
         self.st.d.update(stop_reason=reason, stop_t=self.clock())
         first = "ПЪРВО: отвори Hyperliquid с Ledger (запазената отметка) и премахни агента — до 10 минути. " \
             if security else ""
-        self.send(f"{LABEL} СТОП: {reason}. {first}Подписвачът спира новите покупки; позициите остават със "
+        self.send(f"{WARN}{LABEL} СТОП: {reason}. {first}Подписвачът спира новите покупки; позициите остават със "
                   f"стоповете си. {self.summary(perp, spot, orders)} Пускането — само ръчно (/pusni и код), след "
                   f"анализ в чата с Claude.")
 
@@ -238,7 +255,7 @@ class Watch:
         for a in LOSS_ALERTS:
             if loss >= a and a not in self.st.d["day_told"]:
                 self.st.d["day_told"].append(a)
-                self.send(f"{LABEL} АЛАРМА: загуба {loss:.1%} за деня (праг {a:.0%}) — само аларма. "
+                self.send(f"{WARN}{LABEL} АЛАРМА: загуба {loss:.1%} за деня (праг {a:.0%}) — само аларма. "
                           f"{self.summary(perp, spot, orders)}")
         peak = self.peak10(eq)
         if peak > 0 and 1 - eq / peak >= DD10_ALERT:
@@ -295,10 +312,10 @@ class Watch:
         st = a.get("storm_until")
         active = bool(st) and float(st) > now
         if active and not self.st.d.get("storm_active"):
-            self.send(f"{LABEL} буря: паузата на новите входове е до "
-                      f"{time.strftime('%d.%m %H:%M UTC', time.gmtime(float(st)))} (ако продължи — и по-късно)")
+            self.send(f"{LABEL} буря: нови покупки няма до {bg_time(float(st))} българско време "
+                      f"(ако бурята продължи — и по-късно)")
         elif self.st.d.get("storm_active") and not active:
-            self.send(f"{LABEL} буря — край: новите входове тръгват отново")
+            self.send(f"{LABEL} ✅ бурята свърши: новите покупки тръгват отново")
         self.st.d["storm_active"] = active
 
 
