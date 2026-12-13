@@ -24,6 +24,7 @@ import urllib.request
 URLS = {"testnet": "https://api.hyperliquid-testnet.xyz/info", "mainnet": "https://api.hyperliquid.xyz/info"}
 DAY_MS = 86_400_000
 ALIVE_MAX_SEC = 600          # ботът или подписвачът не са „живи“ над 10 мин. → аларма
+START_MAX_SEC = 2700         # ботът „стартира“ (зарежда историята, обикновено ~28 мин.) над 45 мин. → аларма
 NO_STOP_CHECKS = 2           # позиция без стоп в толкова поредни проверки → „СТОП“ (покупката и стопът са в една заявка)
 REPEAT_SEC = 3600            # еднаква аларма — най-много веднъж на час
 LOSS_ALERTS = (0.05, 0.10)   # само аларма
@@ -33,7 +34,7 @@ MAX_OPEN_ORDERS = 60         # повече отворени поръчки → 
 LABEL = "[НАБЛЮДАТЕЛ]"
 # Кодовете за публичния дневник (HL_TASK2, раздел 5б, т. 4): „АЛАРМА <код>“ — без суми, адреси и текст.
 CODES = {"ledger": "пари", "in": "вноска", "lev": "ливъридж", "orders": "поръчки", "dd10": "спад10",
-         "alive-none": "жив", "down": "сървър", "api": "връзка"}
+         "alive-none": "жив", "down": "сървър", "start": "старт", "api": "връзка"}
 WARN = "⚠️ "                 # съобщенията, които искат внимание; информационните са без знак
 
 
@@ -305,11 +306,22 @@ class Watch:
         age = now - float(a.get("t") or 0)
         sig = a.get("signer_ok_age")
         down = []
-        if age > ALIVE_MAX_SEC:
-            down.append(f"ботът мълчи {age / 60:.0f} мин")
-        if sig is None or (float(sig) + age) > ALIVE_MAX_SEC:
+        if age > ALIVE_MAX_SEC:  # ботът мълчи — за подписвача тогава няма данни (научаваме го от знака на бота)
+            down.append(f"ботът мълчи {age / 60:.0f} мин; за подписвача няма данни (ботът мълчи)")
+        elif a.get("starting"):  # планиран рестарт: ботът зарежда историята и казва „стартирам“ всяка минута
+            took = now - float(a.get("start_t") or now)
+            if took > START_MAX_SEC:
+                self.st.d["alive_bad"] = True
+                self.alarm("start", f"АЛАРМА: стартът на бота трае {took / 60:.0f} мин (обикновено ~28). "
+                                    f"Стоповете на борсата пазят позициите.")
+            return  # по време на старта бурята и подписвачът не се четат от знака
+        elif sig is None or float(sig) + age > ALIVE_MAX_SEC:
             down.append("подписвачът не отговаря" + (f" {(float(sig) + age) / 60:.0f} мин" if sig is not None else ""))
+        if not down and self.st.d.get("alive_bad"):
+            self.st.d["alive_bad"] = False
+            self.send(f"{LABEL} ✅ ботът и подписвачът отново са живи")
         if down:
+            self.st.d["alive_bad"] = True
             weak = [f"{p['position']['coin']} {float(p['position'].get('returnOnEquity') or 0):+.1%}"
                     for p in perp.get("assetPositions", []) if float(p["position"]["szi"]) > 0
                     and float(p["position"].get("returnOnEquity") or 0) <= -0.30]
