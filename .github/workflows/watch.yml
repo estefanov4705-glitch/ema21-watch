@@ -18,8 +18,8 @@ jobs:
     timeout-minutes: 35
     steps:
       # готовите модули — заключени на точен commit (раздел 5б, т. 3)
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830      # v4.3.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0 (Node.js 24)
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25      # v5.1.0 (Node.js 24)
         with:
           path: state
           key: watch-state-${{ github.run_id }}
