@@ -317,6 +317,15 @@ class Watch:
             return  # по време на старта бурята и подписвачът не се четат от знака
         elif sig is None or float(sig) + age > ALIVE_MAX_SEC:
             down.append("подписвачът не отговаря" + (f" {(float(sig) + age) / 60:.0f} мин" if sig is not None else ""))
+        if age <= ALIVE_MAX_SEC:  # режим СТОП на подписвача (по знака на бота) — второ, независимо известие
+            stopped = bool(a.get("signer_stopped"))
+            if stopped and not self.st.d.get("sig_stopped"):
+                self.codes.append("стоп-подписвач")
+                self.send(f"{WARN}{LABEL} подписвачът е в режим СТОП — нови покупки няма (причината — в съобщението "
+                          f"на подписвача). Пускане — само ръчно (/pusni и код).")
+            elif not stopped and self.st.d.get("sig_stopped"):
+                self.send(f"{LABEL} ✅ подписвачът е пуснат отново")
+            self.st.d["sig_stopped"] = stopped
         if not down and self.st.d.get("alive_bad"):
             self.st.d["alive_bad"] = False
             self.send(f"{LABEL} ✅ ботът и подписвачът отново са живи")
