@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import calendar
+import http.client
 import json
 import os
 import sys
@@ -32,6 +33,9 @@ LOSS_STOP = 0.20             # „СТОП“
 DD10_ALERT = 0.20            # −20% за 10 дни от върха — само аларма
 MAX_OPEN_ORDERS = 60         # повече отворени поръчки → аларма (ботът няма чакащи лимити в борсата)
 LABEL = "[НАБЛЮДАТЕЛ]"
+# Мрежовите грешки: urllib НЕ обвива в URLError прекъсване при чакане или четене на отговора (RemoteDisconnected,
+# ConnectionResetError, IncompleteRead). URLError и TimeoutError са OSError.
+NET_ERRORS = (OSError, http.client.HTTPException)
 # Кодовете за публичния дневник (HL_TASK2, раздел 5б, т. 4): „АЛАРМА <код>“ — без суми, адреси и текст.
 CODES = {"ledger": "пари", "in": "вноска", "lev": "ливъридж", "orders": "поръчки", "dd10": "спад10",
          "alive-none": "жив", "down": "сървър", "start": "старт", "api": "връзка"}
@@ -385,7 +389,7 @@ def make_read_alive(repo: str, token: str):
         try:
             d = http_json(url, headers=gh_headers(token))
             return json.loads(base64.b64decode(d["content"]).decode())
-        except (urllib.error.URLError, KeyError, ValueError):
+        except (*NET_ERRORS, KeyError, ValueError, TypeError):
             return None
     return read
 
@@ -395,7 +399,7 @@ def make_send(token: str, chat: str):
         if token and chat:
             try:
                 http_json(f"https://api.telegram.org/bot{token}/sendMessage", {"chat_id": chat, "text": text[:4000]})
-            except urllib.error.URLError as e:
+            except (*NET_ERRORS, ValueError):
                 print("telegram: не се изпрати", flush=True)
     return send
 
@@ -423,11 +427,13 @@ def main(argv: list[str]) -> int:
             fails = 0
             if not out and not w.codes:
                 print(time.strftime("%H:%M:%S"), "ОК", flush=True)
-        except (urllib.error.URLError, ValueError, KeyError, TimeoutError):
+        except Exception as e:  # noqa: BLE001 — наблюдателят не бива да пада; в дневника — само видът на грешката
             fails += 1
-            print(time.strftime("%H:%M:%S"), "няма връзка", flush=True)
+            net = isinstance(e, NET_ERRORS)
+            print(time.strftime("%H:%M:%S"), "няма връзка" if net else f"грешка {type(e).__name__}", flush=True)
             if fails >= 5:
-                w.alarm("api", "АЛАРМА: Hyperliquid не отговаря на наблюдателя")
+                w.alarm("api", "АЛАРМА: Hyperliquid не отговаря на наблюдателя" if net else
+                        f"АЛАРМА: наблюдателят не успява да провери сметката ({type(e).__name__})")
         if w.codes:
             print(time.strftime("%H:%M:%S"), "АЛАРМА", ",".join(dict.fromkeys(w.codes)), flush=True)
         state.save()
