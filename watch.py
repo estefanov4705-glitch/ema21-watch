@@ -38,7 +38,7 @@ LABEL = "[НАБЛЮДАТЕЛ]"
 NET_ERRORS = (OSError, http.client.HTTPException)
 # Кодовете за публичния дневник (HL_TASK2, раздел 5б, т. 4): „АЛАРМА <код>“ — без суми, адреси и текст.
 CODES = {"ledger": "пари", "in": "вноска", "lev": "ливъридж", "orders": "поръчки", "dd10": "спад10",
-         "alive-none": "жив", "down": "сървър", "start": "старт", "api": "връзка"}
+         "alive-none": "жив", "down": "сървър", "start": "старт", "api": "връзка", "agents": "агенти"}
 WARN = "⚠️ "                 # съобщенията, които искат внимание; информационните са без знак
 
 
@@ -88,6 +88,16 @@ def spot_usdc(spot: dict) -> float:
         if b.get("coin") == "USDC":
             return float(b.get("total") or 0)
     return 0.0
+
+
+def unnamed_agent(web: dict, now_ms: int) -> str | None:
+    """Агентът БЕЗ име (напр. този, който сайтът app.hyperliquid.xyz създава при „Enable trading“). Той не е в extraAgents,
+    а само в webData2.agentAddress — затова на 16.12.2026 не беше видян. KeyError — борсата вече не дава полето."""
+    a = str(web["agentAddress"] or "").lower()
+    until = web.get("agentValidUntil")
+    if not a or int(a, 16) == 0 or (until is not None and int(until) < now_ms):
+        return None
+    return a
 
 
 def flow(e: dict, acc: str) -> float | None:
@@ -192,6 +202,13 @@ class Watch:
         spot = self.hl.q("spotClearinghouseState", acc) or {}
         orders = self.hl.q("frontendOpenOrders", acc) or []
         agents = [a.get("address", "").lower() for a in (self.hl.q("extraAgents", acc) or [])]
+        try:
+            agents += [a for a in [unnamed_agent(self.hl.q("webData2", acc), now_ms)] if a]
+            self.st.d["agent_fail"] = 0
+        except (*NET_ERRORS, KeyError, TypeError, ValueError):  # другите проверки продължават
+            self.st.d["agent_fail"] = self.st.d.get("agent_fail", 0) + 1
+            if self.st.d["agent_fail"] >= 5:
+                self.alarm("agents", "АЛАРМА: не мога да проверя за агент без име (Hyperliquid не дава данните)")
         sec: list[str] = []
         # 1. агентите
         ours = cfg.get("our_agent", "").lower()
