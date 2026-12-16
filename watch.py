@@ -143,6 +143,7 @@ class Watch:
         self.hl, self.cfg, self.st = hl, cfg, state
         self.send, self.write_stop, self.read_alive, self.clock = send, write_stop, read_alive, clock
         self.acc = cfg["account"]
+        self.unified: bool | None = None   # режимът на сметката; чете се при всеки пуск (~25 мин.)
         self.codes: list[str] = []   # алармите от текущата проверка — само кодовете, за публичния дневник
 
     # ------------------------------------------------------------ помощни
@@ -154,8 +155,15 @@ class Watch:
             self.codes.append(CODES.get(key.split(":")[0], key.split(":")[0]))
             self.send(f"{WARN}{LABEL} {text}")
 
+    def equity(self, perp: dict, spot: dict) -> float:
+        """В unifiedAccount USDC в спота вече включва позициите; accountValue е част от него (не се събират)."""
+        if self.unified is None:
+            self.unified = self.hl.q("userAbstraction", self.acc) in ("unifiedAccount", "portfolioMargin")
+        return spot_usdc(spot) + (0.0 if self.unified else
+                                  float((perp.get("marginSummary") or {}).get("accountValue") or 0))
+
     def summary(self, perp: dict, spot: dict, orders: list) -> str:
-        eq = spot_usdc(spot) + float((perp.get("marginSummary") or {}).get("accountValue") or 0)
+        eq = self.equity(perp, spot)
         pos = [f"{p['position']['coin']} {p['position']['szi']} (вход {p['position'].get('entryPx')}, "
                f"{float(p['position'].get('returnOnEquity') or 0):+.1%})" for p in perp.get("assetPositions", [])
                if float(p["position"]["szi"]) != 0]
@@ -216,9 +224,9 @@ class Watch:
         self.st.d["ledger_ms"] = lsince
         # 4. позиции: монета, къса, стоп, сбор над капитала × max_leverage; ливъриджът — само аларма
         coins = set(cfg["coins"])
-        eq = spot_usdc(spot) + float((perp.get("marginSummary") or {}).get("accountValue") or 0)
+        eq = self.equity(perp, spot)
         lev_max = float(cfg["max_leverage"])
-        total = 0.0
+        cost = upnl = 0.0
         no_stop = self.st.d.setdefault("no_stop", {})
         seen_ns = set()
         for ap in perp.get("assetPositions", []):
@@ -227,7 +235,9 @@ class Watch:
             if szi == 0:
                 continue
             c = p["coin"]
-            total += abs(float(p.get("positionValue") or 0))
+            entry = abs(szi) * float(p.get("entryPx") or 0)
+            cost += entry
+            upnl += (abs(float(p.get("positionValue") or 0)) - entry) * (1 if szi > 0 else -1)
             if c not in coins:
                 sec.append(f"позиция извън списъка: {c}")
             if szi < 0:
@@ -245,8 +255,10 @@ class Watch:
         for c in list(no_stop):
             if c not in seen_ns:
                 del no_stop[c]
-        if total > eq * lev_max * 1.005 and total > 0:
-            sec.append(f"позиции {total:.2f} $ над капитала {eq:.2f} $ × {lev_max:g}")
+        # по цената на входа и капитала без непродадения резултат: при ливъридж спадът сам вдига позиции/капитал
+        base = eq - upnl
+        if cost > base * lev_max * (1.005 if lev_max <= 1 else 1.05) and cost > 0:
+            sec.append(f"позиции {cost:.2f} $ над капитала {base:.2f} $ × {lev_max:g}")
         if len(orders) > MAX_OPEN_ORDERS:
             self.alarm("orders", f"отворени поръчки: {len(orders)} (над {MAX_OPEN_ORDERS})")
         if sec:
